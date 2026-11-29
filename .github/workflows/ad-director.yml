@@ -1,18 +1,18 @@
-# Ad Director - Claude reviews the ads, plans/iterates the next posts and emails Isaac.
+# Ad Director - before EACH TikTok post (12:00 and 19:00 London) Claude pulls fresh stats, reviews,
+# learns, and makes that post. Goal: 200K views a week. Emails Isaac once a day (eve run).
 # Code + state live in the private repo (AdFactory/studio); this public repo only holds YAML.
 # Claude's output is written to a file, never to this public log.
-# Usage guard is in director.py: Claude runs only on review days (every 3) or when Isaac emailed,
-# max 1 a day and 3 a week. Other days = a few seconds of Python, no Claude.
+# Usage guard is in director.py: one run per slot, max 3 a day and 16 a week. Repeat firings = seconds of Python.
 name: Ad Director
 
 on:
   schedule:
-    - cron: "20 9 * * *"     # ~09:20-10:20 London; prep's once-a-day guard makes repeats harmless
-    - cron: "20 12 * * *"    # backup firing (GitHub drops crons)
+    - cron: "35 8,9 * * *"    # am post (12:00): 08:35/09:35 GMT, 09:35/10:35 BST; 2nd firing = backup
+    - cron: "5 15,16 * * *"   # eve post (19:00): 15:05/16:05 GMT, 16:05/17:05 BST
   workflow_dispatch:
     inputs:
       force:
-        description: "Force a mode (review / reply), ignoring the schedule (the weekly cap still applies)"
+        description: "Type post to make the next slot's post now (the caps still apply)"
         type: string
         default: ""
 
@@ -46,51 +46,55 @@ jobs:
 
       - name: Install
         run: |
-          pip install -q pillow playwright requests google-auth
+          pip install -q pillow playwright requests google-auth pynacl imageio-ffmpeg
           python -m playwright install --with-deps chromium > /dev/null
 
-      - name: Prep (stats, funnel, email, decide)
+      - name: Prep (fresh stats, email, which slot)
         id: prep
         working-directory: AdFactory/studio
         env:
-          GOOGLE_SA_JSON: ${{ secrets.GOOGLE_SA_JSON }}
           BURSA_GMAIL_APP_PASSWORD: ${{ secrets.BURSA_GMAIL_APP_PASSWORD }}
+          TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
+          TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
+          TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          SECRETS_REPO: BursaSearchp/bursa-ads-runner,BursaSearchp/bursa-project
+          SECRETS_TOKEN: ${{ secrets.SECRETS_TOKEN }}
           FORCE: ${{ inputs.force }}
           HAS_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
         run: python director.py prep
 
       - uses: actions/setup-node@v4
-        if: steps.prep.outputs.mode != 'none'
+        if: steps.prep.outputs.mode == 'post'
         with:
           node-version: "20"
 
       - name: Claude (output kept out of the public log)
-        if: steps.prep.outputs.mode != 'none'
+        if: steps.prep.outputs.mode == 'post'
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          MODE: ${{ steps.prep.outputs.mode }}
           MODEL: ${{ steps.prep.outputs.model }}
         run: |
           npm i -g @anthropic-ai/claude-code > /dev/null 2>&1
-          TURNS=$([ "$MODE" = "reply" ] && echo 25 || echo 70)
-          claude -p "Read AdFactory/studio/DIRECTOR.md and follow it exactly. This is a $MODE run. Today's context is in AdFactory/studio/_live/context.md." \
-            --model "$MODEL" --max-turns "$TURNS" \
+          claude -p "Read AdFactory/studio/DIRECTOR.md and follow it exactly. Your context for this run is in AdFactory/studio/_live/context.md." \
+            --model "$MODEL" --max-turns 45 \
             --allowedTools "Bash,Read,Write,Edit,Glob,Grep,WebSearch,WebFetch" \
             --output-format json > /tmp/claude.json 2> /tmp/claude.err || true
           python3 -c "import json; d=json.load(open('/tmp/claude.json')); print('turns', d.get('num_turns'), 'error', d.get('is_error'), d.get('subtype'))" || echo "claude produced no result"
 
       - name: Keep Claude inside its folder
-        if: steps.prep.outputs.mode != 'none'
+        if: steps.prep.outputs.mode == 'post'
         run: |
-          git checkout -- AdFactory/studio/director.py AdFactory/studio/mailbox.py AdFactory/studio/DIRECTOR.md 2>/dev/null || true
+          git checkout -- AdFactory/studio/director.py AdFactory/studio/mailbox.py AdFactory/studio/DIRECTOR.md AdFactory/studio/critic.py 2>/dev/null || true
           git diff --name-only | grep -v '^AdFactory/studio/' | xargs -r git checkout --
 
-      - name: Finish (gate, previews, email)
-        if: steps.prep.outputs.mode != 'none'
+      - name: Finish (gate, preview, email)
+        if: steps.prep.outputs.mode == 'post'
         working-directory: AdFactory/studio
         env:
           BURSA_GMAIL_APP_PASSWORD: ${{ secrets.BURSA_GMAIL_APP_PASSWORD }}
-        run: python director.py finish "${{ steps.prep.outputs.mode }}"
+          FORCE: ${{ inputs.force }}
+        run: python director.py finish post
 
       - name: Save
         run: |
