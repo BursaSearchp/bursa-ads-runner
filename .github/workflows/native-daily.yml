@@ -15,8 +15,8 @@ on:
     - cron: "15 9 * * *"          # 09:00 slot catch-up
     - cron: "40,50 10,11 * * *"   # 12:00 slot: BST lead 11:40/11:50, GMT lead
     - cron: "15 12 * * *"         # 12:00 slot catch-up
-    - cron: "40,50 14,15 * * *"   # 16:00 slot: BST lead 15:40/15:50 + catch-ups, GMT lead
-    - cron: "15 16 * * *"         # 16:00 slot catch-up
+    - cron: "40,50 15,16 * * *"   # 17:00 slot (since 29 Nov): BST lead 15:40/15:50 UTC, GMT lead 16:40/16:50 UTC
+    - cron: "15 17 * * *"         # 17:00 slot catch-up
     - cron: "40,50 17,18 * * *"   # 19:00 slot: same pattern
     - cron: "15 19,20 * * *"      # 19:00 slot catch-ups
   workflow_dispatch:
@@ -63,7 +63,7 @@ jobs:
           TODAY=$(TZ=Europe/London date +%F)
           if   [ "$HM" -ge 840 ] && [ "$HM" -lt 1030 ]; then SLOT=morn
           elif [ "$HM" -ge 1140 ] && [ "$HM" -lt 1535 ]; then SLOT=am
-          elif [ "$HM" -ge 1540 ] && [ "$HM" -lt 1835 ]; then SLOT=pm
+          elif [ "$HM" -ge 1640 ] && [ "$HM" -lt 1835 ]; then SLOT=pm
           elif [ "$HM" -ge 1835 ] && [ "$HM" -lt 2200 ]; then SLOT=eve
           else echo "SKIP=1" >> "$GITHUB_ENV"; exit 0; fi
           python3 - "$TODAY" "$SLOT" <<'PY' && echo "SKIP=1" >> "$GITHUB_ENV" || true
