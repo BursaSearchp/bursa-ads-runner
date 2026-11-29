@@ -114,7 +114,10 @@ jobs:
           MODE: ${{ steps.prep.outputs.mode }}
         run: |
           if [ "$MODE" = "replay" ] || [ -n "$(echo '${{ inputs.force }}' | grep '^replay:')" ]; then
-            git checkout -- AdFactory 2>/dev/null || true     # undo the replay's hiding of future files
+            # keep the new result, then undo the replay's hiding of future files
+            mkdir -p /tmp/rp && cp AdFactory/studio/replays/*.json /tmp/rp/ 2>/dev/null || true
+            git checkout -- AdFactory 2>/dev/null || true
+            mkdir -p AdFactory/studio/replays && cp /tmp/rp/*.json AdFactory/studio/replays/ 2>/dev/null || true
             git add AdFactory/studio/replays 2>/dev/null || true
           else
             git diff --name-only | grep -v '^AdFactory/studio/' | xargs -r git checkout --
