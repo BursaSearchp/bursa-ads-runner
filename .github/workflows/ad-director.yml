@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       force:
-        description: "Type post to make the next slot's post now (the caps still apply)"
+        description: "post = make the next slot's post now; weekly = same, with the weekly strategy review (caps still apply)"
         type: string
         default: ""
 
@@ -54,6 +54,7 @@ jobs:
         working-directory: AdFactory/studio
         env:
           BURSA_GMAIL_APP_PASSWORD: ${{ secrets.BURSA_GMAIL_APP_PASSWORD }}
+          GOOGLE_SA_JSON: ${{ secrets.GOOGLE_SA_JSON }}
           TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
           TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
           TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
@@ -74,10 +75,11 @@ jobs:
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           MODEL: ${{ steps.prep.outputs.model }}
+          TURNS: ${{ steps.prep.outputs.turns }}
         run: |
           npm i -g @anthropic-ai/claude-code > /dev/null 2>&1
           claude -p "Read AdFactory/studio/DIRECTOR.md and follow it exactly. Your context for this run is in AdFactory/studio/_live/context.md." \
-            --model "$MODEL" --max-turns 45 \
+            --model "$MODEL" --max-turns "${TURNS:-45}" \
             --allowedTools "Bash,Read,Write,Edit,Glob,Grep,WebSearch,WebFetch" \
             --output-format json > /tmp/claude.json 2> /tmp/claude.err || true
           python3 -c "import json; d=json.load(open('/tmp/claude.json')); print('turns', d.get('num_turns'), 'error', d.get('is_error'), d.get('subtype'))" || echo "claude produced no result"
