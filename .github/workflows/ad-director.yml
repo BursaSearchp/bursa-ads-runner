@@ -1,0 +1,98 @@
+# Ad Director - Claude reviews the ads, plans/iterates the next posts and emails Isaac.
+# Code + state live in the private repo (AdFactory/studio); this public repo only holds YAML.
+# Claude's output is written to a file, never to this public log.
+# Usage guard is in director.py: Claude runs only on review days (every 3) or when Isaac emailed,
+# max 1 a day and 3 a week. Other days = a few seconds of Python, no Claude.
+name: Ad Director
+
+on:
+  schedule:
+    - cron: "20 9 * * *"     # ~09:20-10:20 London; prep's once-a-day guard makes repeats harmless
+    - cron: "20 12 * * *"    # backup firing (GitHub drops crons)
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Force a mode (review / reply), ignoring the schedule (the weekly cap still applies)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ad-director
+  cancel-in-progress: false
+
+jobs:
+  direct:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Check out the private repo
+        env:
+          KEY: ${{ secrets.DEPLOY_KEY }}
+        run: |
+          mkdir -p ~/.ssh && python3 -c "import os; open(os.path.expanduser('~/.ssh/deploy'), 'w').write(os.environ['KEY'].replace(chr(13), '').strip() + chr(10))" && chmod 600 ~/.ssh/deploy
+          ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/deploy -o IdentitiesOnly=yes"
+          git clone -q --depth 1 -b master git@github.com:BursaSearchp/bursa-project.git .
+          git config core.sshCommand "$GIT_SSH_COMMAND"
+          git config user.name "ad-director"
+          git config user.email "actions@users.noreply.github.com"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: |
+          pip install -q pillow playwright requests google-auth
+          python -m playwright install --with-deps chromium > /dev/null
+
+      - name: Prep (stats, funnel, email, decide)
+        id: prep
+        working-directory: AdFactory/studio
+        env:
+          GOOGLE_SA_JSON: ${{ secrets.GOOGLE_SA_JSON }}
+          BURSA_GMAIL_APP_PASSWORD: ${{ secrets.BURSA_GMAIL_APP_PASSWORD }}
+          FORCE: ${{ inputs.force }}
+        run: python director.py prep
+
+      - uses: actions/setup-node@v4
+        if: steps.prep.outputs.mode != 'none'
+        with:
+          node-version: "20"
+
+      - name: Claude (output kept out of the public log)
+        if: steps.prep.outputs.mode != 'none'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          MODE: ${{ steps.prep.outputs.mode }}
+          MODEL: ${{ steps.prep.outputs.model }}
+        run: |
+          npm i -g @anthropic-ai/claude-code > /dev/null 2>&1
+          TURNS=$([ "$MODE" = "reply" ] && echo 25 || echo 70)
+          claude -p "Read AdFactory/studio/DIRECTOR.md and follow it exactly. This is a $MODE run. Today's context is in AdFactory/studio/_live/context.md." \
+            --model "$MODEL" --max-turns "$TURNS" \
+            --allowedTools "Bash,Read,Write,Edit,Glob,Grep,WebSearch,WebFetch" \
+            --output-format json > /tmp/claude.json 2> /tmp/claude.err || true
+          python3 -c "import json; d=json.load(open('/tmp/claude.json')); print('turns', d.get('num_turns'), 'error', d.get('is_error'), d.get('subtype'))" || echo "claude produced no result"
+
+      - name: Keep Claude inside its folder
+        if: steps.prep.outputs.mode != 'none'
+        run: |
+          git checkout -- AdFactory/studio/director.py AdFactory/studio/mailbox.py AdFactory/studio/DIRECTOR.md 2>/dev/null || true
+          git diff --name-only | grep -v '^AdFactory/studio/' | xargs -r git checkout --
+
+      - name: Finish (gate, previews, email)
+        if: steps.prep.outputs.mode != 'none'
+        working-directory: AdFactory/studio
+        env:
+          BURSA_GMAIL_APP_PASSWORD: ${{ secrets.BURSA_GMAIL_APP_PASSWORD }}
+        run: python director.py finish "${{ steps.prep.outputs.mode }}"
+
+      - name: Save
+        run: |
+          git add AdFactory/studio
+          git commit -q -m "director: ${{ steps.prep.outputs.mode }} run [skip ci]" || exit 0
+          git pull -q --rebase origin master && git push -q
