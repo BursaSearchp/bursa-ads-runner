@@ -1,18 +1,20 @@
-# Ad Director - before EACH TikTok post (12:00 and 19:00 London) Claude pulls fresh stats, reviews,
-# learns, and makes that post. Goal: 200K views a week. Emails Isaac once a day (eve run).
+# Ad Director - Claude runs the TikTok account toward 200K views a week (every post shows the app).
+#   review  every 2 days ~09:30 London (when the queue runs out): judge batches, learn, make the next 4 posts
+#   reply   Isaac emailed: short answer run (max 1 a day)
+#   stats   every other firing: no Claude, fresh TikTok numbers into ledger.json (views at 12h/24h/48h)
+#   replay  manual time-travel test: force = replay:YYYY-MM-DD
 # Code + state live in the private repo (AdFactory/studio); this public repo only holds YAML.
 # Claude's output is written to a file, never to this public log.
-# Usage guard is in director.py: one run per slot, max 3 a day and 16 a week. Repeat firings = seconds of Python.
 name: Ad Director
 
 on:
   schedule:
-    - cron: "35 8,9 * * *"    # am post (12:00): 08:35/09:35 GMT, 09:35/10:35 BST; 2nd firing = backup
-    - cron: "5 15,16 * * *"   # eve post (19:00): 15:05/16:05 GMT, 16:05/17:05 BST
+    - cron: "35 8,9 * * *"    # review window (08:15-11:10 London): 08:35/09:35 GMT, 09:35/10:35 BST
+    - cron: "5 15,21,2 * * *" # stats snapshots (+ a reply if Isaac emailed)
   workflow_dispatch:
     inputs:
       force:
-        description: "post = make the next slot's post now; weekly = same, with the weekly strategy review (caps still apply)"
+        description: "review = make the next batch now; reply = answer email now; replay:YYYY-MM-DD = time-travel test"
         type: string
         default: ""
 
@@ -44,12 +46,10 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install
-        run: |
-          pip install -q pillow playwright requests google-auth pynacl imageio-ffmpeg
-          python -m playwright install --with-deps chromium > /dev/null
+      - name: Install (light)
+        run: pip install -q requests google-auth pynacl
 
-      - name: Prep (fresh stats, email, which slot)
+      - name: Prep (fresh stats, ledger, email, which mode)
         id: prep
         working-directory: AdFactory/studio
         env:
@@ -65,41 +65,60 @@ jobs:
           HAS_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
         run: python director.py prep
 
+      - name: Install (render)
+        if: steps.prep.outputs.mode == 'review' || steps.prep.outputs.mode == 'reply'
+        run: |
+          pip install -q pillow playwright imageio-ffmpeg
+          python -m playwright install --with-deps chromium > /dev/null
+
       - uses: actions/setup-node@v4
-        if: steps.prep.outputs.mode == 'post'
+        if: steps.prep.outputs.mode == 'review' || steps.prep.outputs.mode == 'reply' || steps.prep.outputs.mode == 'replay'
         with:
           node-version: "20"
 
       - name: Claude (output kept out of the public log)
-        if: steps.prep.outputs.mode == 'post'
+        if: steps.prep.outputs.mode == 'review' || steps.prep.outputs.mode == 'reply' || steps.prep.outputs.mode == 'replay'
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          MODE: ${{ steps.prep.outputs.mode }}
           MODEL: ${{ steps.prep.outputs.model }}
           TURNS: ${{ steps.prep.outputs.turns }}
         run: |
           npm i -g @anthropic-ai/claude-code > /dev/null 2>&1
-          claude -p "Read AdFactory/studio/DIRECTOR.md and follow it exactly. Your context for this run is in AdFactory/studio/_live/context.md." \
-            --model "$MODEL" --max-turns "${TURNS:-45}" \
-            --allowedTools "Bash,Read,Write,Edit,Glob,Grep,WebSearch,WebFetch" \
+          if [ "$MODE" = "replay" ]; then
+            PROMPT="Read AdFactory/studio/REPLAY.md and follow it exactly."
+            TOOLS="Read,Write,Glob,Grep"
+          else
+            PROMPT="Read AdFactory/studio/DIRECTOR.md and follow it exactly. This is a $MODE run. Your context is in AdFactory/studio/_live/context.md."
+            TOOLS="Bash,Read,Write,Edit,Glob,Grep,WebSearch,WebFetch"
+          fi
+          claude -p "$PROMPT" --model "$MODEL" --max-turns "${TURNS:-45}" --allowedTools "$TOOLS" \
             --output-format json > /tmp/claude.json 2> /tmp/claude.err || true
           python3 -c "import json; d=json.load(open('/tmp/claude.json')); print('turns', d.get('num_turns'), 'error', d.get('is_error'), d.get('subtype'))" || echo "claude produced no result"
 
       - name: Keep Claude inside its folder
-        if: steps.prep.outputs.mode == 'post'
+        if: steps.prep.outputs.mode == 'review' || steps.prep.outputs.mode == 'reply'
         run: |
-          git checkout -- AdFactory/studio/director.py AdFactory/studio/mailbox.py AdFactory/studio/DIRECTOR.md AdFactory/studio/critic.py 2>/dev/null || true
-          git diff --name-only | grep -v '^AdFactory/studio/' | xargs -r git checkout --
+          git checkout -- AdFactory/studio/director.py AdFactory/studio/mailbox.py AdFactory/studio/DIRECTOR.md AdFactory/studio/REPLAY.md AdFactory/studio/critic.py 2>/dev/null || true
 
-      - name: Finish (gate, preview, email)
-        if: steps.prep.outputs.mode == 'post'
+      - name: Finish (gate, previews, email)
+        if: steps.prep.outputs.mode == 'review' || steps.prep.outputs.mode == 'reply' || steps.prep.outputs.mode == 'replay'
         working-directory: AdFactory/studio
         env:
           BURSA_GMAIL_APP_PASSWORD: ${{ secrets.BURSA_GMAIL_APP_PASSWORD }}
-          FORCE: ${{ inputs.force }}
-        run: python director.py finish post
+        run: python director.py finish "${{ steps.prep.outputs.mode }}"
 
       - name: Save
+        if: always()
+        env:
+          MODE: ${{ steps.prep.outputs.mode }}
         run: |
-          git add AdFactory/studio
-          git commit -q -m "director: ${{ steps.prep.outputs.mode }} run [skip ci]" || exit 0
+          if [ "$MODE" = "replay" ] || [ -n "$(echo '${{ inputs.force }}' | grep '^replay:')" ]; then
+            git checkout -- AdFactory 2>/dev/null || true     # undo the replay's hiding of future files
+            git add AdFactory/studio/replays 2>/dev/null || true
+          else
+            git diff --name-only | grep -v '^AdFactory/studio/' | xargs -r git checkout --
+            git add AdFactory/studio
+          fi
+          git commit -q -m "director: ${{ steps.prep.outputs.mode }} [skip ci]" || exit 0
           git pull -q --rebase origin master && git push -q
