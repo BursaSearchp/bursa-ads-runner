@@ -1,0 +1,45 @@
+# Phone overview: rewrites the "Overview" tab of the Payments sheet (downloads,
+# quiz, payments, ads, week by week, revisits) - see AdFactory/native/phone_overview.py
+# in the private repo. THE LOGS ARE PUBLIC: the script only prints ok / an error.
+# Twice a day: Apple publishes yesterday's downloads in the afternoon (UK).
+name: Phone overview
+
+on:
+  schedule:
+    - cron: "10 6 * * *"
+    - cron: "30 17 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phone-overview
+  cancel-in-progress: false
+
+jobs:
+  overview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the private repo
+        env:
+          KEY: ${{ secrets.DEPLOY_KEY }}
+        run: |
+          mkdir -p ~/.ssh && python3 -c "import os; open(os.path.expanduser('~/.ssh/deploy'), 'w').write(os.environ['KEY'].replace(chr(13), '').strip() + chr(10))" && chmod 600 ~/.ssh/deploy
+          ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null
+          GIT_SSH_COMMAND="ssh -i $HOME/.ssh/deploy -o IdentitiesOnly=yes" git clone -q --depth 1 -b master git@github.com:BursaSearchp/bursa-project.git .
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet requests "pyjwt[crypto]" google-auth google-cloud-firestore google-cloud-storage
+      - name: Build and send (numbers never printed)
+        working-directory: AdFactory/native
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          GOOGLE_SA_JSON: ${{ secrets.GOOGLE_SA_JSON }}
+          PAYMENTS_SHEET_URL: ${{ secrets.PAYMENTS_SHEET_URL }}
+          PAYMENTS_SHEET_SECRET: ${{ secrets.PAYMENTS_SHEET_SECRET }}
+        run: set -o pipefail; python phone_overview.py 2>&1 | tail -c 400 | sed -E 's/[0-9]{3,}/#/g'
