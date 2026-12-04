@@ -1,0 +1,106 @@
+# Instagram / YouTube Shorts directors (AdFactory/studio/social.py; Isaac 4 Dec). Same loop as the TikTok
+# Ad Director, run once per platform: review every 3 days in the evening (when its queue runs out) makes the
+# next 6 posts (3 best + 3 test); other firings = stats snapshots (no Claude). Code + state in the private repo.
+# Fired by the Cloudflare worker with input platform; GitHub cron = backup (runs both).
+name: Social Director
+
+on:
+  schedule:
+    - cron: "35 21,22 * * *"           # review window backup (ig 21:50-, yt 22:20- London)
+    - cron: "5 7,14 * * *"             # stats backup
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "ig or yt (schedule runs do both)"
+        type: string
+        default: "ig"
+      force:
+        description: "review = make the next batch now"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: social-director-${{ inputs.platform || 'cron' }}
+  cancel-in-progress: false
+
+jobs:
+  direct:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out the private repo
+        env:
+          KEY: ${{ secrets.DEPLOY_KEY }}
+        run: |
+          mkdir -p ~/.ssh && python3 -c "import os; open(os.path.expanduser('~/.ssh/deploy'), 'w').write(os.environ['KEY'].replace(chr(13), '').strip() + chr(10))" && chmod 600 ~/.ssh/deploy
+          ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/deploy -o IdentitiesOnly=yes"
+          git clone -q --depth 1 -b master git@github.com:BursaSearchp/bursa-project.git .
+          git config core.sshCommand "$GIT_SSH_COMMAND"
+          git config user.name "social-director"
+          git config user.email "actions@users.noreply.github.com"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install (light)
+        run: pip install -q requests google-auth pynacl
+
+      - name: Run each platform
+        working-directory: AdFactory/studio
+        env:
+          BURSA_GMAIL_APP_PASSWORD: ${{ secrets.BURSA_GMAIL_APP_PASSWORD }}
+          GOOGLE_SA_JSON: ${{ secrets.GOOGLE_SA_JSON }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
+          TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
+          TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
+          WEB_PUSH_TOKEN: ${{ secrets.WEB_PUSH_TOKEN }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          SECRETS_REPO: BursaSearchp/bursa-ads-runner,BursaSearchp/bursa-project
+          SECRETS_TOKEN: ${{ secrets.SECRETS_TOKEN }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          HAS_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+          FORCE: ${{ inputs.force }}
+          ONE: ${{ inputs.platform }}
+        run: |
+          ROOT=$(git rev-parse --show-toplevel)
+          for P in ${ONE:-ig yt}; do
+            export PLATFORM=$P
+            rm -f "$GITHUB_OUTPUT.$P"; GITHUB_OUTPUT_SAVE=$GITHUB_OUTPUT; export GITHUB_OUTPUT="$RUNNER_TEMP/out.$P"; : > "$GITHUB_OUTPUT"
+            python social.py prep || { echo "$P prep failed"; export GITHUB_OUTPUT=$GITHUB_OUTPUT_SAVE; continue; }
+            MODE=$(grep '^mode=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)
+            MODEL=$(grep '^model=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)
+            TURNS=$(grep '^turns=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)
+            export GITHUB_OUTPUT=$GITHUB_OUTPUT_SAVE
+            echo "$P mode=$MODE"
+            if [ "$MODE" = "review" ]; then
+              if [ -z "$TOOLS_READY" ]; then
+                pip install -q pillow playwright imageio-ffmpeg && python -m playwright install --with-deps chromium > /dev/null
+                npm i -g @anthropic-ai/claude-code > /dev/null 2>&1
+                TOOLS_READY=1
+              fi
+              NAME=$([ "$P" = ig ] && echo Instagram || echo "YouTube Shorts")
+              (cd "$ROOT" && claude -p "Read AdFactory/studio/$P/BRIEF.md and follow it exactly. You are the $NAME director. This is a review run. Your context is in AdFactory/studio/_live/context-$P.md." \
+                --model "$MODEL" --max-turns "${TURNS:-70}" --allowedTools "Bash,Read,Write,Edit,Glob,Grep,WebSearch,WebFetch" \
+                --output-format json > /tmp/claude-$P.json 2> /tmp/claude-$P.err) || true
+              python3 -c "import json; d=json.load(open('/tmp/claude-$P.json')); print('turns', d.get('num_turns'), 'error', d.get('is_error'), d.get('subtype'))" || echo "claude produced no result"
+              # keep each director inside its lane: the TikTok director's files and the shared plumbing are not its to change
+              (cd "$ROOT" && git checkout -- AdFactory/studio/director.py AdFactory/studio/social.py AdFactory/studio/social_post.py AdFactory/studio/critic.py AdFactory/studio/mailbox.py AdFactory/studio/DIRECTOR.md AdFactory/studio/ig/BRIEF.md AdFactory/studio/yt/BRIEF.md AdFactory/studio/queue AdFactory/studio/playbook.md AdFactory/studio/ledger.json AdFactory/studio/state.json 2>/dev/null || true)
+              python social.py finish review || echo "$P finish failed"
+            fi
+          done
+
+      - name: Save
+        if: always()
+        run: |
+          git diff --name-only | grep -v '^AdFactory/studio/' | xargs -r git checkout --
+          git add AdFactory/studio/ig AdFactory/studio/yt AdFactory/studio/render.py AdFactory/studio/motion.py 2>/dev/null || true
+          git commit -q -m "social director: run [skip ci]" || exit 0
+          for i in 1 2 3; do git pull -q --rebase origin master && git push -q && break; sleep 5; done
