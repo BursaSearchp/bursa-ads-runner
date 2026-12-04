@@ -12,6 +12,7 @@ on:
     # backup only: the Cloudflare worker (AdFactory/native/trigger) is the real clock since 4 Dec (GitHub drops firings)
     - cron: "35 19,20,21 * * *" # review window (20:15-23:30 London): 20:35/21:35 in GMT and BST
     - cron: "5 15,0,5 * * *"    # stats snapshots (+ a reply if Isaac emailed)
+    - cron: "50 * * * *"        # retry check: only goes on when a review hit the Claude limit 4h+ ago (state.json retry_review_at)
   workflow_dispatch:
     inputs:
       force:
@@ -27,7 +28,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      go: ${{ steps.g.outputs.go }}
+    steps:
+      - id: g
+        env:
+          KEY: ${{ secrets.DEPLOY_KEY }}
+          SCHED: ${{ github.event.schedule }}
+        run: |
+          if [ "$SCHED" != "50 * * * *" ]; then echo "go=yes" >> "$GITHUB_OUTPUT"; exit 0; fi
+          mkdir -p ~/.ssh && python3 -c "import os; open(os.path.expanduser('~/.ssh/deploy'), 'w').write(os.environ['KEY'].replace(chr(13), '').strip() + chr(10))" && chmod 600 ~/.ssh/deploy
+          ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null
+          GIT_SSH_COMMAND="ssh -i $HOME/.ssh/deploy -o IdentitiesOnly=yes" git clone -q --depth 1 --filter=blob:none --sparse -b master git@github.com:BursaSearchp/bursa-project.git r
+          cd r && git sparse-checkout set --no-cone AdFactory/studio/state.json
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, datetime
+          from zoneinfo import ZoneInfo
+          at = json.load(open("AdFactory/studio/state.json")).get("retry_review_at")
+          due = bool(at) and datetime.datetime.now(ZoneInfo("Europe/London")) >= datetime.datetime.fromisoformat(at)
+          print("go=" + ("yes" if due else "no"))
+          PY
+
   direct:
+    needs: gate
+    if: needs.gate.outputs.go == 'yes'
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
@@ -103,6 +130,7 @@ jobs:
           git checkout -- AdFactory/studio/director.py AdFactory/studio/mailbox.py AdFactory/studio/DIRECTOR.md AdFactory/studio/REPLAY.md AdFactory/studio/critic.py 2>/dev/null || true
 
       - name: Finish (gate, previews, email)
+        id: finish
         if: steps.prep.outputs.mode == 'review' || steps.prep.outputs.mode == 'reply' || steps.prep.outputs.mode == 'replay'
         working-directory: AdFactory/studio
         env:
@@ -126,3 +154,9 @@ jobs:
           fi
           git commit -q -m "director: ${{ steps.prep.outputs.mode }} [skip ci]" || exit 0
           git pull -q --rebase origin master && git push -q
+
+      - name: Out of Claude limit (red run; retry booked in state.json)
+        if: steps.finish.outputs.limited == 'yes'
+        run: |
+          echo "::error::Claude usage limit reached - no posts made. Retry booked ~4h later (see email)."
+          exit 1
