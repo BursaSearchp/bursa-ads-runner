@@ -108,6 +108,6 @@ jobs:
         if: always()
         run: |
           git diff --name-only | grep -v '^AdFactory/studio/' | xargs -r git checkout --
-          git add AdFactory/studio/ig AdFactory/studio/yt AdFactory/studio/render.py AdFactory/studio/motion.py AdFactory/studio/formats.md 2>/dev/null || true
+          for f in AdFactory/studio/ig AdFactory/studio/yt AdFactory/studio/render.py AdFactory/studio/motion.py AdFactory/studio/formats.md; do [ -e "$f" ] && git add "$f"; done
           git commit -q -m "social director: run [skip ci]" || exit 0
           for i in 1 2 3; do git pull -q --rebase origin master && git push -q && break; sleep 5; done
