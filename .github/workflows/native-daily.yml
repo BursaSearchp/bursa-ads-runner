@@ -4,7 +4,7 @@
 name: Native daily post
 
 on:
-  # Four posts a day: 09:00, 12:00, 16:00 and 19:00 London (09:00 added 2026-11-02). GitHub cron is UTC and regularly
+  # Four posts a day: 09:00, 12:00, 17:00 and 20:00 London (20:00 since 4 Dec, was 19:00) (09:00 added 2026-11-02). GitHub cron is UTC and regularly
   # runs late or drops firings outright (27 Sep: both 10am firings never came),
   # so fire several times around each slot in both BST and GMT. The gate keeps
   # only firings inside a slot window with no post logged yet; daily_native.py
@@ -17,8 +17,8 @@ on:
     - cron: "15 12 * * *"         # 12:00 slot catch-up
     - cron: "40,50 15,16 * * *"   # 17:00 slot (since 29 Nov): BST lead 15:40/15:50 UTC, GMT lead 16:40/16:50 UTC
     - cron: "15 17 * * *"         # 17:00 slot catch-up
-    - cron: "40,50 17,18 * * *"   # 19:00 slot: same pattern
-    - cron: "15 19,20 * * *"      # 19:00 slot catch-ups
+    - cron: "40,50 18,19 * * *"   # 20:00 slot: BST lead 18:40/18:50 UTC, GMT lead 19:40/19:50 UTC
+    - cron: "15 20,21 * * *"      # 20:00 slot catch-ups
   workflow_dispatch:
     inputs:
       now:
@@ -64,7 +64,7 @@ jobs:
           if   [ "$HM" -ge 840 ] && [ "$HM" -lt 1030 ]; then SLOT=morn
           elif [ "$HM" -ge 1140 ] && [ "$HM" -lt 1535 ]; then SLOT=am
           elif [ "$HM" -ge 1640 ] && [ "$HM" -lt 1835 ]; then SLOT=pm
-          elif [ "$HM" -ge 1835 ] && [ "$HM" -lt 2200 ]; then SLOT=eve
+          elif [ "$HM" -ge 1940 ] && [ "$HM" -lt 2230 ]; then SLOT=eve
           else echo "SKIP=1" >> "$GITHUB_ENV"; exit 0; fi
           python3 - "$TODAY" "$SLOT" <<'PY' && echo "SKIP=1" >> "$GITHUB_ENV" || true
           import json, sys
