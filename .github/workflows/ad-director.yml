@@ -1,5 +1,5 @@
 # Ad Director - Claude runs the TikTok account toward 200K views a week (every post shows the app).
-#   review  every 2 days ~09:30 London (when the queue runs out): judge batches, learn, make the next 4 posts
+#   review  every 2 days ~20:35 London (when the queue runs out): judge batches, learn, make the next 8 posts (4 best + 4 test)
 #   reply   Isaac emailed: short answer run (max 1 a day)
 #   stats   every other firing: no Claude, fresh TikTok numbers into ledger.json (views at 12h/24h/48h)
 #   replay  manual time-travel test: force = replay:YYYY-MM-DD
@@ -9,8 +9,9 @@ name: Ad Director
 
 on:
   schedule:
-    - cron: "35 8,9 * * *"    # review window (08:15-11:10 London): 08:35/09:35 GMT, 09:35/10:35 BST
-    - cron: "5 15,21,2 * * *" # stats snapshots (+ a reply if Isaac emailed)
+    # backup only: the Cloudflare worker (AdFactory/native/trigger) is the real clock since 4 Dec (GitHub drops firings)
+    - cron: "35 19,20,21 * * *" # review window (20:15-23:30 London): 20:35/21:35 in GMT and BST
+    - cron: "5 15,0,5 * * *"    # stats snapshots (+ a reply if Isaac emailed)
   workflow_dispatch:
     inputs:
       force:
