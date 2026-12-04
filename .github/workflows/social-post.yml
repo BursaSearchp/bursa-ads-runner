@@ -72,6 +72,6 @@ jobs:
       - name: Save the posted log
         if: always()
         run: |
-          git add AdFactory/studio/ig/posted.json AdFactory/studio/yt/posted.json 2>/dev/null || true
+          for f in AdFactory/studio/ig/posted.json AdFactory/studio/yt/posted.json; do [ -f "$f" ] && git add "$f"; done   # one at a time: a missing file must not stop the other
           git commit -q -m "social: record post [skip ci]" || exit 0
           for i in 1 2 3; do git pull -q --rebase origin master && git push -q && break; sleep 5; done
