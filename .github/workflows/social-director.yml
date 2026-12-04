@@ -71,6 +71,13 @@ jobs:
           ONE: ${{ inputs.platform }}
         run: |
           ROOT=$(git rev-parse --show-toplevel)
+          if [ "$FORCE" = "scout-test" ]; then          # can the scouting tool reach YouTube + TikTok from here? (counts only)
+            pip install -q pillow
+            python scout.py yt-search "student loan uk" --n 5 | python3 -c "import json,sys; r=json.load(sys.stdin); print('yt-search results', len(r), 'top views', r[0].get('views') if r else None)"
+            python scout.py yt S2ngZOTUdbU | python3 -c "import json,sys; r=json.load(sys.stdin); print('yt frames', r.get('frames'), r.get('error'))"
+            python scout.py tt https://www.tiktok.com/@bursasearch/video/7715105900129717526 | python3 -c "import json,sys; r=json.load(sys.stdin); print('tt plays', r.get('plays'), 'slides', r.get('slides'), r.get('error'))"
+            exit 0
+          fi
           for P in ${ONE:-ig yt}; do
             export PLATFORM=$P
             rm -f "$GITHUB_OUTPUT.$P"; GITHUB_OUTPUT_SAVE=$GITHUB_OUTPUT; export GITHUB_OUTPUT="$RUNNER_TEMP/out.$P"; : > "$GITHUB_OUTPUT"
@@ -101,6 +108,6 @@ jobs:
         if: always()
         run: |
           git diff --name-only | grep -v '^AdFactory/studio/' | xargs -r git checkout --
-          git add AdFactory/studio/ig AdFactory/studio/yt AdFactory/studio/render.py AdFactory/studio/motion.py 2>/dev/null || true
+          git add AdFactory/studio/ig AdFactory/studio/yt AdFactory/studio/render.py AdFactory/studio/motion.py AdFactory/studio/formats.md 2>/dev/null || true
           git commit -q -m "social director: run [skip ci]" || exit 0
           for i in 1 2 3; do git pull -q --rebase origin master && git push -q && break; sleep 5; done
