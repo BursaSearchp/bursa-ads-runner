@@ -1,0 +1,77 @@
+# Instagram / YouTube Shorts post (Isaac 4 Dec: their own directors, AdFactory/studio/social.py).
+# Fired by the Cloudflare worker ~20 min before each slot (ig 12:30/19:30, yt 16:00/21:00 London) with
+# input platform; social_post.py waits for the exact time and publishes (no tap). GitHub cron = backup.
+name: Social post
+
+on:
+  schedule:
+    - cron: "0 11,12,18,19 * * *"       # backup for ig 12:30 / 19:30 (social_post.py ignores firings not near a slot)
+    - cron: "30 14,15,19,20 * * *"      # backup for yt 16:00 / 21:00
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "ig or yt (schedule runs do both)"
+        type: string
+        default: "ig"
+      now:
+        description: "Post immediately (test)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: social-post-${{ inputs.platform || 'cron' }}
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - name: Check out the private repo
+        env:
+          KEY: ${{ secrets.DEPLOY_KEY }}
+        run: |
+          mkdir -p ~/.ssh && python3 -c "import os; open(os.path.expanduser('~/.ssh/deploy'), 'w').write(os.environ['KEY'].replace(chr(13), '').strip() + chr(10))" && chmod 600 ~/.ssh/deploy
+          ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/deploy -o IdentitiesOnly=yes"
+          git clone -q --depth 1 -b master git@github.com:BursaSearchp/bursa-project.git .
+          git config core.sshCommand "$GIT_SSH_COMMAND"
+          git config user.name "social-bot"
+          git config user.email "actions@users.noreply.github.com"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: |
+          pip install -q pillow playwright requests pynacl imageio-ffmpeg
+          python -m playwright install --with-deps chromium > /dev/null
+
+      - name: Post
+        working-directory: AdFactory/studio
+        env:
+          TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
+          TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
+          TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
+          WEB_PUSH_TOKEN: ${{ secrets.WEB_PUSH_TOKEN }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          SECRETS_REPO: BursaSearchp/bursa-ads-runner,BursaSearchp/bursa-project
+          SECRETS_TOKEN: ${{ secrets.SECRETS_TOKEN }}
+          NO_WAIT: ${{ inputs.now && '1' || '' }}
+          ONE: ${{ inputs.platform }}
+        run: |
+          for P in ${ONE:-ig yt}; do PLATFORM=$P python social_post.py || echo "$P post step failed"; done
+
+      - name: Save the posted log
+        if: always()
+        run: |
+          git add AdFactory/studio/ig/posted.json AdFactory/studio/yt/posted.json 2>/dev/null || true
+          git commit -q -m "social: record post [skip ci]" || exit 0
+          for i in 1 2 3; do git pull -q --rebase origin master && git push -q && break; sleep 5; done
