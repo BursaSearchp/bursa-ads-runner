@@ -127,7 +127,7 @@ jobs:
       - name: Keep Claude inside its folder
         if: steps.prep.outputs.mode == 'review' || steps.prep.outputs.mode == 'reply'
         run: |
-          git checkout -- AdFactory/studio/director.py AdFactory/studio/mailbox.py AdFactory/studio/DIRECTOR.md AdFactory/studio/REPLAY.md AdFactory/studio/critic.py 2>/dev/null || true
+          git checkout -- AdFactory/studio/director.py AdFactory/studio/mailbox.py AdFactory/studio/DIRECTOR.md AdFactory/studio/REPLAY.md AdFactory/studio/critic.py AdFactory/studio/lanes.json 2>/dev/null || true
 
       - name: Finish (gate, previews, email)
         id: finish
