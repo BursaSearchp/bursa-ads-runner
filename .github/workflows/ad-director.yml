@@ -42,8 +42,10 @@ jobs:
           if [ "$SCHED" != "50 * * * *" ]; then echo "go=yes" >> "$GITHUB_OUTPUT"; exit 0; fi
           mkdir -p ~/.ssh && python3 -c "import os; open(os.path.expanduser('~/.ssh/deploy'), 'w').write(os.environ['KEY'].replace(chr(13), '').strip() + chr(10))" && chmod 600 ~/.ssh/deploy
           ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null
-          GIT_SSH_COMMAND="ssh -i $HOME/.ssh/deploy -o IdentitiesOnly=yes" git clone -q --depth 1 --filter=blob:none --sparse -b master git@github.com:BursaSearchp/bursa-project.git r
-          cd r && git sparse-checkout set --no-cone AdFactory/studio/state.json
+          # exported: the sparse checkout fetches the file over ssh too (a one-line prefix left it keyless: "Permission denied")
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/deploy -o IdentitiesOnly=yes"
+          git clone -q --depth 1 --filter=blob:none --sparse -b master git@github.com:BursaSearchp/bursa-project.git r
+          cd r && git sparse-checkout set --no-cone /AdFactory/studio/state.json
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, datetime
           from zoneinfo import ZoneInfo
@@ -111,6 +113,7 @@ jobs:
           MODE: ${{ steps.prep.outputs.mode }}
           MODEL: ${{ steps.prep.outputs.model }}
           TURNS: ${{ steps.prep.outputs.turns }}
+          DEEP: ${{ steps.prep.outputs.deep }}
         run: |
           npm i -g @anthropic-ai/claude-code > /dev/null 2>&1
           if [ "$MODE" = "replay" ]; then
@@ -118,6 +121,8 @@ jobs:
             TOOLS="Read,Write,Glob,Grep"
           else
             PROMPT="Read AdFactory/studio/DIRECTOR.md and follow it exactly. This is a $MODE run. Your context is in AdFactory/studio/_live/context.md."
+            # DROP ALARM (Isaac 7 Dec): think deeply once, in the Diagnose step, then work normally
+            if [ "$DEEP" = "yes" ]; then PROMPT="$PROMPT The context has a DROP ALARM: ultrathink during the Diagnose step about why views fell, then plan."; fi
             TOOLS="Bash,Read,Write,Edit,Glob,Grep,WebSearch,WebFetch"
           fi
           claude -p "$PROMPT" --model "$MODEL" --max-turns "${TURNS:-45}" --allowedTools "$TOOLS" \
@@ -127,7 +132,7 @@ jobs:
       - name: Keep Claude inside its folder
         if: steps.prep.outputs.mode == 'review' || steps.prep.outputs.mode == 'reply'
         run: |
-          git checkout -- AdFactory/studio/director.py AdFactory/studio/mailbox.py AdFactory/studio/DIRECTOR.md AdFactory/studio/REPLAY.md AdFactory/studio/critic.py AdFactory/studio/lanes.json 2>/dev/null || true
+          git checkout -- AdFactory/studio/director.py AdFactory/studio/mailbox.py AdFactory/studio/DIRECTOR.md AdFactory/studio/REPLAY.md AdFactory/studio/critic.py AdFactory/studio/timing.py AdFactory/studio/lanes.json 2>/dev/null || true
 
       - name: Finish (gate, previews, email)
         id: finish

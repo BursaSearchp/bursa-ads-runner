@@ -41,7 +41,7 @@ env:
 jobs:
   post:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 300   # 7 Dec: the Director can set a post time up to ~4h after the slot's run starts
     steps:
       # tip of master at job start (not the trigger commit): firings queue behind
       # each other, so this sees the posted log a previous run just committed
