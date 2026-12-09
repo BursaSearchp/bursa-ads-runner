@@ -51,7 +51,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install (light)
-        run: pip install -q requests google-auth pynacl
+        run: pip install -q requests google-auth pynacl pillow   # pillow: the code drafts check their slides at prep
 
       - name: Run each platform
         working-directory: AdFactory/studio

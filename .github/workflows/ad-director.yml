@@ -77,7 +77,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install (light)
-        run: pip install -q requests google-auth pynacl
+        run: pip install -q requests google-auth pynacl pillow   # pillow: the code drafts check their slides at prep
 
       - name: Prep (fresh stats, ledger, email, which mode)
         id: prep
