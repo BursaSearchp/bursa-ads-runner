@@ -104,7 +104,7 @@ jobs:
       - uses: actions/setup-node@v4
         if: steps.prep.outputs.mode == 'review' || steps.prep.outputs.mode == 'reply' || steps.prep.outputs.mode == 'replay'
         with:
-          node-version: "20"
+          node-version: "22"
 
       - name: Claude (output kept out of the public log)
         if: steps.prep.outputs.mode == 'review' || steps.prep.outputs.mode == 'reply' || steps.prep.outputs.mode == 'replay'
@@ -115,7 +115,7 @@ jobs:
           TURNS: ${{ steps.prep.outputs.turns }}
           DEEP: ${{ steps.prep.outputs.deep }}
         run: |
-          npm i -g @anthropic-ai/claude-code > /dev/null 2>&1
+          npm i -g @anthropic-ai/claude-code@latest > /dev/null 2>&1; claude --version
           if [ "$MODE" = "replay" ]; then
             PROMPT="Read AdFactory/studio/REPLAY.md and follow it exactly."
             TOOLS="Read,Write,Glob,Grep"

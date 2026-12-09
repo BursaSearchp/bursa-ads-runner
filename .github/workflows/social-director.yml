@@ -43,6 +43,9 @@ jobs:
           git config user.name "social-director"
           git config user.email "actions@users.noreply.github.com"
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -90,7 +93,7 @@ jobs:
             if [ "$MODE" = "review" ]; then
               if [ -z "$TOOLS_READY" ]; then
                 pip install -q pillow playwright imageio-ffmpeg && python -m playwright install --with-deps chromium > /dev/null
-                npm i -g @anthropic-ai/claude-code > /dev/null 2>&1
+                npm i -g @anthropic-ai/claude-code@latest > /dev/null 2>&1; claude --version
                 TOOLS_READY=1
               fi
               NAME=$([ "$P" = ig ] && echo Instagram || echo "YouTube Shorts")
