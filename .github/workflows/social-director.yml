@@ -99,7 +99,7 @@ jobs:
                 --output-format json > /tmp/claude-$P.json 2> /tmp/claude-$P.err) || true
               python3 -c "import json; d=json.load(open('/tmp/claude-$P.json')); print('turns', d.get('num_turns'), 'error', d.get('is_error'), d.get('subtype'))" || echo "claude produced no result"
               # keep each director inside its lane: the TikTok director's files and the shared plumbing are not its to change
-              (cd "$ROOT" && git checkout -- AdFactory/studio/director.py AdFactory/studio/social.py AdFactory/studio/social_post.py AdFactory/studio/critic.py AdFactory/studio/timing.py AdFactory/studio/mix.py AdFactory/studio/insights.py AdFactory/studio/studio_insights.json AdFactory/studio/schedule.json AdFactory/studio/lanes.json AdFactory/studio/mailbox.py AdFactory/studio/DIRECTOR.md AdFactory/studio/ig/BRIEF.md AdFactory/studio/yt/BRIEF.md AdFactory/studio/queue AdFactory/studio/playbook.md AdFactory/studio/ledger.json AdFactory/studio/state.json 2>/dev/null || true)
+              (cd "$ROOT" && git checkout -- AdFactory/studio/director.py AdFactory/studio/social.py AdFactory/studio/social_post.py AdFactory/studio/critic.py AdFactory/studio/timing.py AdFactory/studio/mix.py AdFactory/studio/insights.py AdFactory/studio/fundsets.py AdFactory/studio/studio_insights.json AdFactory/studio/schedule.json AdFactory/studio/lanes.json AdFactory/studio/mailbox.py AdFactory/studio/DIRECTOR.md AdFactory/studio/ig/BRIEF.md AdFactory/studio/yt/BRIEF.md AdFactory/studio/queue AdFactory/studio/playbook.md AdFactory/studio/ledger.json AdFactory/studio/state.json 2>/dev/null || true)
               CLAUDE_JSON=/tmp/claude-$P.json python social.py finish review || echo "$P finish failed"
             fi
           done
