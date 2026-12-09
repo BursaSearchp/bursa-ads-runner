@@ -58,7 +58,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.go == 'yes'
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 180
     steps:
       - name: Check out the private repo
         env:
@@ -122,7 +122,7 @@ jobs:
           else
             PROMPT="Read AdFactory/studio/DIRECTOR.md and follow it exactly. This is a $MODE run. Your context is in AdFactory/studio/_live/context.md."
             # DROP ALARM (Isaac 7 Dec): think deeply once, in the Diagnose step, then work normally
-            if [ "$DEEP" = "yes" ]; then PROMPT="$PROMPT The context has a DROP ALARM: ultrathink during the Diagnose step about why views fell, then plan."; fi
+            if [ "$DEEP" = "yes" ]; then PROMPT="$PROMPT Ultrathink: there is no token, time or tool-call budget, so take whatever it takes to make every post genuinely good."; fi
             TOOLS="Bash,Read,Write,Edit,Glob,Grep,WebSearch,WebFetch"
           fi
           claude -p "$PROMPT" --model "$MODEL" --max-turns "${TURNS:-45}" --allowedTools "$TOOLS" \
