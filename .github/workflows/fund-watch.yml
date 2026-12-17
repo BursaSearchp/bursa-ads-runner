@@ -1,0 +1,55 @@
+# Fund watch - reads the done funds' web pages (no AI) and emails what changed. Every two days, plus the Saturday email.
+# Code + data live in the private repo (FundWatch/); this public repo only holds YAML. The log shows counts only.
+name: Fund watch
+
+on:
+  schedule:
+    - cron: "10 3,5 * * *"       # reading, when one is due (watch.py decides)
+    - cron: "10 8,9,11 * * *"    # emails from 08:00 London; several, because GitHub drops firings (sent once)
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Read every page now"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fund-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - name: Check out the private repo
+        env:
+          KEY: ${{ secrets.DEPLOY_KEY }}
+        run: |
+          mkdir -p ~/.ssh && python3 -c "import os; open(os.path.expanduser('~/.ssh/deploy'), 'w').write(os.environ['KEY'].replace(chr(13), '').strip() + chr(10))" && chmod 600 ~/.ssh/deploy
+          ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/deploy -o IdentitiesOnly=yes"
+          git clone -q --depth 1 -b master git@github.com:BursaSearchp/bursa-project.git .
+          git config core.sshCommand "$GIT_SSH_COMMAND"
+          git config user.name "fund-watch"
+          git config user.email "actions@users.noreply.github.com"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests beautifulsoup4 pypdf
+      - name: Watch
+        working-directory: FundWatch
+        env:
+          BURSA_GMAIL_APP_PASSWORD: ${{ secrets.BURSA_GMAIL_APP_PASSWORD }}
+          FUNDSTUDIO_CHROME: /usr/bin/google-chrome
+          PYTHONWARNINGS: ignore
+          FORCE: ${{ inputs.force && '--force' || '' }}
+        run: python watch.py $FORCE 2>/tmp/err.txt || { tail -3 /tmp/err.txt | cut -c1-200; exit 1; }
+      - name: Save
+        run: |
+          git add FundWatch/state.json
+          git commit -q -m "fund watch: pages read [skip ci]" || exit 0
+          git pull -q --rebase origin master && git push -q
