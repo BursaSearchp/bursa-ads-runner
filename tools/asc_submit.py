@@ -6,6 +6,7 @@ import jwt, requests
 
 BUNDLE = 'fresherforgev2.com'
 API = 'https://api.appstoreconnect.apple.com'
+PRIVACY_URL = 'https://bursasearch.com/privacy/'
 
 
 def token():
@@ -65,6 +66,16 @@ def main():
         call('PATCH', f'/v1/appStoreVersionLocalizations/{loc["id"]}',
              {'data': {'type': 'appStoreVersionLocalizations', 'id': loc['id'], 'attributes': {'whatsNew': notes}}})
         print("What's New set for", loc['attributes']['locale'])
+
+    # the store page's privacy policy link (Apple only lets it change alongside a new version)
+    for info in call('GET', f'/v1/apps/{app}/appInfos')['data']:
+        if info['attributes'].get('appStoreState') not in editable:
+            continue
+        for loc in call('GET', f'/v1/appInfos/{info["id"]}/appInfoLocalizations')['data']:
+            if loc['attributes'].get('privacyPolicyUrl') != PRIVACY_URL:
+                call('PATCH', f'/v1/appInfoLocalizations/{loc["id"]}', {'data': {'type': 'appInfoLocalizations',
+                    'id': loc['id'], 'attributes': {'privacyPolicyUrl': PRIVACY_URL}}})
+            print('privacy link set for', loc['attributes']['locale'])
 
     # a review submission: reuse an open one, else create; add the version; submit
     subs = call('GET', '/v1/reviewSubmissions', **{'filter[app]': app, 'filter[platform]': 'IOS',
