@@ -33,4 +33,6 @@ jobs:
         working-directory: AdFactory/native
         env:
           BURSA_GMAIL_APP_PASSWORD: ${{ secrets.BURSA_GMAIL_APP_PASSWORD }}
-        run: python morning_check.py 2>/tmp/err.txt | grep "checks fine" || { tail -1 /tmp/err.txt | cut -c1-120; exit 1; }
+        run: |
+          set -o pipefail      # a failed email must fail the run
+          python morning_check.py 2>/tmp/err.txt | sed 's/^mailed:.*/email sent/' || { tail -1 /tmp/err.txt | cut -c1-120; exit 1; }
