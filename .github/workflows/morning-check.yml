@@ -1,0 +1,36 @@
+# Morning check: looks at what yesterday's jobs should have left behind and emails only if something is missing.
+# Script: AdFactory/native/morning_check.py in the private repo. THIS LOG IS PUBLIC: it prints only "7 of 8 checks fine".
+name: Morning check
+
+on:
+  schedule:
+    - cron: "40 7 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: morning-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the private repo
+        env:
+          KEY: ${{ secrets.DEPLOY_KEY }}
+        run: |
+          mkdir -p ~/.ssh && python3 -c "import os; open(os.path.expanduser('~/.ssh/deploy'), 'w').write(os.environ['KEY'].replace(chr(13), '').strip() + chr(10))" && chmod 600 ~/.ssh/deploy
+          ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null
+          GIT_SSH_COMMAND="ssh -i $HOME/.ssh/deploy -o IdentitiesOnly=yes" git clone -q --depth 1 -b master git@github.com:BursaSearchp/bursa-project.git .
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check (no details printed)
+        working-directory: AdFactory/native
+        env:
+          BURSA_GMAIL_APP_PASSWORD: ${{ secrets.BURSA_GMAIL_APP_PASSWORD }}
+        run: python morning_check.py 2>/tmp/err.txt | grep "checks fine" || { tail -1 /tmp/err.txt | cut -c1-120; exit 1; }
