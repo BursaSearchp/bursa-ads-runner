@@ -108,7 +108,4 @@ jobs:
         run: |
           git config user.name "ads-bot"
           git config user.email "actions@users.noreply.github.com"
-          git add AdFactory/native/data/posted.json AdFactory/native/data/alerts.json 2>/dev/null || git add AdFactory/native/data/posted.json
-          git commit -m "chore: record native post [skip ci]" || exit 0
-          git pull --rebase origin master || true
-          git push
+          python AdFactory/native/save_posted.py   # 23 Dec: only this run's log line, onto the latest master, with retries
