@@ -1,0 +1,48 @@
+# Read every post's results straight from TikTok's Business API (AdFactory/native/tiktok_results.py).
+# Read only. Figures are saved in the private repo, never printed here.
+name: TikTok results
+
+on:
+  workflow_dispatch:
+
+# TikTok swaps the sign-in key on every use, so this must never overlap with a post going out
+concurrency: {group: native-daily, cancel-in-progress: false}
+
+env:
+  SECRETS_REPO: BursaSearchp/bursa-ads-runner,BursaSearchp/bursa-project
+  SECRETS_TOKEN: ${{ secrets.SECRETS_TOKEN }}
+
+jobs:
+  results:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the private repo (code + data live there, never here)
+        env:
+          KEY: ${{ secrets.DEPLOY_KEY }}
+        run: |
+          mkdir -p ~/.ssh && python3 -c "import os; open(os.path.expanduser('~/.ssh/deploy'), 'w').write(os.environ['KEY'].replace(chr(13), '').strip() + chr(10))" && chmod 600 ~/.ssh/deploy
+          ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/deploy -o IdentitiesOnly=yes"
+          git clone -q --depth 1 --filter=blob:none --sparse -b master git@github.com:BursaSearchp/bursa-project.git .
+          git sparse-checkout set --no-cone /AdFactory/native/*.py /AdFactory/studio/tt_results.json
+          git config core.sshCommand "$GIT_SSH_COMMAND"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests pynacl
+      - name: Read the results
+        working-directory: AdFactory/native
+        env:
+          TIKTOK_BUSINESS_SECRET: ${{ secrets.TIKTOK_BUSINESS_SECRET }}
+          TIKTOK_BIZ_REFRESH: ${{ secrets.TIKTOK_BIZ_REFRESH }}
+          TIKTOK_BIZ_ID: ${{ secrets.TIKTOK_BIZ_ID }}
+        run: python tiktok_results.py
+      - name: Save to the private repo
+        run: |
+          git config user.name "bursa-ads"; git config user.email "ads@users.noreply.github.com"
+          git add --sparse AdFactory/studio/tt_results.json
+          git diff --cached --quiet && exit 0
+          git commit -qm "TikTok results [skip ci]"
+          for i in 1 2 3 4; do git pull -q --rebase origin master && git push -q origin HEAD:master && exit 0; sleep 5; done
+          exit 1
