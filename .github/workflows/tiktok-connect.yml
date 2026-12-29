@@ -31,6 +31,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install requests pynacl
+      - name: Hide the code in the log
+        run: |
+          CODE=$(jq -r '.inputs.code // ""' "$GITHUB_EVENT_PATH")
+          if [ -n "$CODE" ]; then echo "::add-mask::$CODE"; fi
       - name: Connect
         working-directory: AdFactory/native
         env:
