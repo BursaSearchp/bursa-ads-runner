@@ -1,5 +1,5 @@
-# Ad Director - Claude runs the TikTok account (27 Dec: photo-slide templates, 4 posts a week, judged on people in the app).
-#   review  Wednesday + Sunday ~20:35 London, or when nothing is queued: judge the last change, make one real change, make the posts
+# Ad Director - Claude runs the TikTok account (27 Dec: photo-slide templates; 29 Dec: 3 posts a day, judged on people in the app).
+#   review  every day ~05:05 London: check today's posts, make the next ones (3 a day), pick times; decisions on Wednesday and Sunday
 #   reply   Isaac emailed: short answer run (max 1 a day)
 #   stats   every other firing: no Claude, fresh TikTok numbers into ledger.json (views at 12h/24h/48h)
 #   replay  manual time-travel test: force = replay:YYYY-MM-DD
@@ -118,7 +118,7 @@ jobs:
         run: |
           echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           rm -f ~/.ssh/deploy                           # Claude has Bash: no key, so it can't push. Save writes it back
-          npm i -g @anthropic-ai/claude-code@latest > /dev/null 2>&1; claude --version
+          npm i -g @anthropic-ai/claude-code@2.1.358 > /dev/null 2>&1; claude --version
           if [ "$MODE" = "replay" ]; then
             PROMPT="Read AdFactory/studio/REPLAY.md and follow it exactly."
             TOOLS="Read,Write,Glob,Grep"
@@ -189,7 +189,13 @@ jobs:
             git add AdFactory/studio
           fi
           git commit -q -m "director: ${{ steps.prep.outputs.mode }} [skip ci]" || exit 0
-          git pull -q --rebase origin master && git push -q
+          # another bot may push at the same moment: try again instead of losing the whole run (29 Dec)
+          for i in 1 2 3 4 5 6; do
+            git pull -q --rebase origin master && git push -q && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 5))
+          done
+          echo "::error::this run's posts could not be saved"; exit 1
 
       - name: Out of Claude limit (red run; retry booked in state.json)
         if: steps.finish.outputs.limited == 'yes'
