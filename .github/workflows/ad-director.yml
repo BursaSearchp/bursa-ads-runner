@@ -79,6 +79,21 @@ jobs:
       - name: Install (light)
         run: pip install -q requests google-auth pynacl pillow   # pillow: the code drafts check their slides at prep
 
+      # Straight from TikTok. TikTok swaps the sign-in key on every use, so only in the early hours, far from any post
+      - name: Read every post's results from TikTok
+        continue-on-error: true
+        timeout-minutes: 6
+        working-directory: AdFactory/native
+        env:
+          TIKTOK_BUSINESS_SECRET: ${{ secrets.TIKTOK_BUSINESS_SECRET }}
+          TIKTOK_BIZ_REFRESH: ${{ secrets.TIKTOK_BIZ_REFRESH }}
+          TIKTOK_BIZ_ID: ${{ secrets.TIKTOK_BIZ_ID }}
+          SECRETS_REPO: BursaSearchp/bursa-ads-runner,BursaSearchp/bursa-project
+          SECRETS_TOKEN: ${{ secrets.SECRETS_TOKEN }}
+        run: |
+          if [ "$(TZ=Europe/London date +%-H)" -ge 7 ]; then echo "daytime: using the last saved results"; exit 0; fi
+          python tiktok_results.py
+
       - name: Prep (fresh stats, ledger, email, which mode)
         id: prep
         working-directory: AdFactory/studio
@@ -140,7 +155,7 @@ jobs:
           git reset -q "$BASE"                          # undoes any git add or commit Claude made (its files stay)
           git diff --name-only | grep -v '^AdFactory/studio/' | xargs -r git checkout --
           git clean -fdq -- . ':!AdFactory/studio'
-          git checkout -- 'AdFactory/studio/*.py' 'AdFactory/studio/*.md' AdFactory/studio/photos_ok.json AdFactory/studio/decisions.json AdFactory/studio/studio_insights.json AdFactory/studio/lanes.json
+          git checkout -- 'AdFactory/studio/*.py' 'AdFactory/studio/*.md' AdFactory/studio/photos_ok.json AdFactory/studio/decisions.json AdFactory/studio/studio_insights.json AdFactory/studio/lanes.json AdFactory/studio/formats.json AdFactory/studio/labels.json
           git clean -fdq -- 'AdFactory/studio/*.py'
 
       - name: Draw the new posts for the second reviewer
@@ -156,6 +171,54 @@ jobs:
         run: |
           claude -p "Read AdFactory/studio/REVIEWER.md and follow it exactly." --model claude-opus-5-5 --max-turns 40 \
             --allowedTools "Read,Write,Glob" --output-format json > /tmp/reviewer.json 2> /tmp/reviewer.err || true
+          git checkout -- 'AdFactory/studio/*.py' 'AdFactory/studio/*.md'
+
+      - name: What was refused, and why
+        id: refused
+        if: steps.sheets.outputs.review == 'yes' && steps.prep.outputs.mode == 'review'
+        continue-on-error: true
+        working-directory: AdFactory/studio
+        run: python slides.py refused
+
+      - name: Repair the refused posts (one go)
+        if: steps.refused.outputs.repair == 'yes'
+        continue-on-error: true
+        timeout-minutes: 35
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          MODEL: ${{ steps.prep.outputs.model }}
+          BASE: ${{ steps.claude.outputs.base }}
+        run: |
+          cp AdFactory/studio/_live/decision.json /tmp/decision.json 2>/dev/null || true
+          claude -p "This is a repair run. Read 'A repair run' in AdFactory/studio/DIRECTOR.md and AdFactory/studio/_live/refused.json, and do only that." \
+            --model "$MODEL" --max-turns 45 --allowedTools "Bash,Read,Write,Edit,Glob,Grep,WebFetch" --output-format json > /tmp/repair.json 2> /tmp/repair.err || true
+          python3 -c "import json; d=json.load(open('/tmp/repair.json')); print('repair turns', d.get('num_turns'), 'error', d.get('is_error'))" || echo "repair produced no result"
+
+      - name: Keep the repair inside its folder too
+        if: steps.refused.outputs.repair == 'yes'
+        env:
+          BASE: ${{ steps.claude.outputs.base }}
+        run: |
+          git reset -q "$BASE"
+          git diff --name-only | grep -v '^AdFactory/studio/' | xargs -r git checkout --
+          git clean -fdq -- . ':!AdFactory/studio'
+          git checkout -- 'AdFactory/studio/*.py' 'AdFactory/studio/*.md' AdFactory/studio/photos_ok.json AdFactory/studio/decisions.json AdFactory/studio/studio_insights.json AdFactory/studio/lanes.json AdFactory/studio/formats.json AdFactory/studio/labels.json
+          git clean -fdq -- 'AdFactory/studio/*.py'
+          cp /tmp/decision.json AdFactory/studio/_live/decision.json 2>/dev/null || true
+
+      - name: Draw the repaired posts
+        id: again
+        if: steps.refused.outputs.repair == 'yes'
+        working-directory: AdFactory/studio
+        run: python slides.py sheets again
+
+      - name: Second reviewer looks at the repaired posts
+        if: steps.again.outputs.review == 'yes'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          claude -p "Read AdFactory/studio/REVIEWER.md and follow it exactly." --model claude-opus-5-5 --max-turns 40 \
+            --allowedTools "Read,Write,Glob" --output-format json > /tmp/reviewer2.json 2> /tmp/reviewer2.err || true
           git checkout -- 'AdFactory/studio/*.py' 'AdFactory/studio/*.md'
 
       - name: Finish (gate, previews, email)
