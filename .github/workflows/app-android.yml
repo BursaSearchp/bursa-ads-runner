@@ -8,7 +8,7 @@
 # Play testing track. Never uploads to production: promote in Play Console.
 #
 # Secrets: DEPLOY_KEY, ANDROID_KEYSTORE_B64 / ANDROID_KEY_PASSWORD /
-# ANDROID_KEY_ALIAS, GOOGLE_SA_JSON
+# ANDROID_KEY_ALIAS, PLAY_UPLOADER_JSON
 # (set by tools/app-runner/SETUP-APP-RUNNER.bat in the private repo).
 name: App - Android
 
@@ -77,7 +77,7 @@ jobs:
         id: ver
         working-directory: AppCode/app
         env:
-          GOOGLE_SA_JSON: ${{ secrets.GOOGLE_SA_JSON }}
+          GOOGLE_SA_JSON: ${{ secrets.PLAY_UPLOADER_JSON }}
         run: |
           pip install --quiet google-auth requests
           echo "code=$(python tool/store_numbers.py play-next)" >> "$GITHUB_OUTPUT"
@@ -108,7 +108,7 @@ jobs:
         if: inputs.upload && steps.key.outputs.path != ''
         uses: r0adkll/upload-google-play@v1
         with:
-          serviceAccountJsonPlainText: ${{ secrets.GOOGLE_SA_JSON }}
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_UPLOADER_JSON }}
           packageName: fresherforgev2.com
           releaseFiles: AppCode/app/build/app/outputs/bundle/release/app-release.aab
           track: ${{ inputs.track }}
