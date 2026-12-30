@@ -53,7 +53,10 @@ jobs:
       - name: Install (light)
         run: pip install -q requests google-auth pynacl pillow   # pillow: the code drafts check their slides at prep
 
-      - name: Run each platform
+      # 30 Dec: Claude runs in a step of its own that holds no password but its Claude login (it has Bash, so it could
+      # read anything this job's other steps are given). Prep and Finish hold the keys; Claude never shares a step with them.
+      - name: Prep each platform
+        id: prep
         working-directory: AdFactory/studio
         env:
           BURSA_GMAIL_APP_PASSWORD: ${{ secrets.BURSA_GMAIL_APP_PASSWORD }}
@@ -68,12 +71,10 @@ jobs:
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
           SECRETS_REPO: BursaSearchp/bursa-ads-runner,BursaSearchp/bursa-project
           SECRETS_TOKEN: ${{ secrets.SECRETS_TOKEN }}
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           HAS_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
           FORCE: ${{ inputs.force }}
           ONE: ${{ inputs.platform }}
         run: |
-          ROOT=$(git rev-parse --show-toplevel)
           if [ "$FORCE" = "scout-test" ]; then          # can the scouting tool reach YouTube + TikTok from here? (counts only)
             pip install -q pillow
             python scout.py yt-search "student loan uk" --n 5 | python3 -c "import json,sys; r=json.load(sys.stdin); print('yt-search results', len(r), 'top views', r[0].get('views') if r else None)"
@@ -81,35 +82,79 @@ jobs:
             python scout.py tt https://www.tiktok.com/@bursasearch/video/7715105900129717526 | python3 -c "import json,sys; r=json.load(sys.stdin); print('tt plays', r.get('plays'), 'slides', r.get('slides'), r.get('error'))"
             exit 0
           fi
+          REVIEW=""
           for P in ${ONE:-ig yt}; do
-            export PLATFORM=$P
-            rm -f "$GITHUB_OUTPUT.$P"; GITHUB_OUTPUT_SAVE=$GITHUB_OUTPUT; export GITHUB_OUTPUT="$RUNNER_TEMP/out.$P"; : > "$GITHUB_OUTPUT"
-            python social.py prep || { echo "$P prep failed"; export GITHUB_OUTPUT=$GITHUB_OUTPUT_SAVE; continue; }
-            MODE=$(grep '^mode=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)
-            MODEL=$(grep '^model=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)
-            TURNS=$(grep '^turns=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)
-            export GITHUB_OUTPUT=$GITHUB_OUTPUT_SAVE
+            : > "$RUNNER_TEMP/out.$P"
+            PLATFORM=$P GITHUB_OUTPUT="$RUNNER_TEMP/out.$P" python social.py prep || { echo "$P prep failed"; continue; }
+            MODE=$(grep '^mode=' "$RUNNER_TEMP/out.$P" | tail -1 | cut -d= -f2)
             echo "$P mode=$MODE"
             if [ "$MODE" = "review" ]; then
-              if [ -z "$TOOLS_READY" ]; then
-                pip install -q pillow playwright imageio-ffmpeg && python -m playwright install --with-deps chromium > /dev/null
-                npm i -g @anthropic-ai/claude-code@latest > /dev/null 2>&1; claude --version
-                TOOLS_READY=1
-              fi
-              NAME=$([ "$P" = ig ] && echo Instagram || echo "YouTube Shorts")
-              (cd "$ROOT" && claude -p "Read AdFactory/studio/$P/BRIEF.md and follow it exactly. You are the $NAME director. This is a review run. Your context is in AdFactory/studio/_live/context-$P.md." \
-                --model "$MODEL" --max-turns "${TURNS:-70}" --allowedTools "Bash,Read,Write,Edit,Glob,Grep,WebSearch,WebFetch" \
-                --output-format json > /tmp/claude-$P.json 2> /tmp/claude-$P.err) || true
-              python3 -c "import json; d=json.load(open('/tmp/claude-$P.json')); print('turns', d.get('num_turns'), 'error', d.get('is_error'), d.get('subtype'))" || echo "claude produced no result"
-              # keep each director inside its lane: the TikTok director's files and the shared plumbing are not its to change
-              (cd "$ROOT" && git checkout -- AdFactory/studio/director.py AdFactory/studio/social.py AdFactory/studio/social_post.py AdFactory/studio/critic.py AdFactory/studio/timing.py AdFactory/studio/mix.py AdFactory/studio/insights.py AdFactory/studio/fundsets.py AdFactory/studio/drafts.py AdFactory/studio/ig_plan.py AdFactory/studio/factory.py AdFactory/studio/supply.py AdFactory/studio/studio_insights.json AdFactory/studio/schedule.json AdFactory/studio/lanes.json AdFactory/studio/mailbox.py AdFactory/studio/DIRECTOR.md AdFactory/studio/ig/BRIEF.md AdFactory/studio/yt/BRIEF.md AdFactory/studio/queue AdFactory/studio/playbook.md AdFactory/studio/ledger.json AdFactory/studio/state.json 2>/dev/null || true)
-              CLAUDE_JSON=/tmp/claude-$P.json python social.py finish review || echo "$P finish failed"
+              REVIEW="$REVIEW $P"
+              echo "model_$P=$(grep '^model=' "$RUNNER_TEMP/out.$P" | tail -1 | cut -d= -f2)" >> "$GITHUB_OUTPUT"
+              echo "turns_$P=$(grep '^turns=' "$RUNNER_TEMP/out.$P" | tail -1 | cut -d= -f2)" >> "$GITHUB_OUTPUT"
             fi
+          done
+          echo "review=${REVIEW# }" >> "$GITHUB_OUTPUT"
+
+      - name: Install (render + Claude)
+        if: steps.prep.outputs.review != ''
+        run: |
+          pip install -q pillow playwright imageio-ffmpeg && python -m playwright install --with-deps chromium > /dev/null
+          npm i -g @anthropic-ai/claude-code@latest > /dev/null 2>&1; claude --version
+
+      - name: Claude (no passwords here but its own login)
+        id: claude
+        if: steps.prep.outputs.review != ''
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          REVIEW: ${{ steps.prep.outputs.review }}
+          MODEL_ig: ${{ steps.prep.outputs.model_ig }}
+          MODEL_yt: ${{ steps.prep.outputs.model_yt }}
+          TURNS_ig: ${{ steps.prep.outputs.turns_ig }}
+          TURNS_yt: ${{ steps.prep.outputs.turns_yt }}
+        run: |
+          echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          rm -f ~/.ssh/deploy                           # no push key either. Save writes it back
+          for P in $REVIEW; do
+            export PLATFORM=$P
+            M="MODEL_$P"; T="TURNS_$P"; TURNS="${!T}"
+            NAME=$([ "$P" = ig ] && echo Instagram || echo "YouTube Shorts")
+            claude -p "Read AdFactory/studio/$P/BRIEF.md and follow it exactly. You are the $NAME director. This is a review run. Your context is in AdFactory/studio/_live/context-$P.md." \
+              --model "${!M}" --max-turns "${TURNS:-70}" --allowedTools "Bash,Read,Write,Edit,Glob,Grep,WebSearch,WebFetch" \
+              --output-format json > /tmp/claude-$P.json 2> /tmp/claude-$P.err || true
+            python3 -c "import json; d=json.load(open('/tmp/claude-$P.json')); print('turns', d.get('num_turns'), 'error', d.get('is_error'), d.get('subtype'))" || echo "claude produced no result"
+          done
+
+      # keep each director inside its lane: the TikTok director's files and the shared plumbing are not its to change
+      - name: Keep Claude inside its folder
+        if: steps.prep.outputs.review != ''
+        env:
+          BASE: ${{ steps.claude.outputs.base }}
+        run: |
+          git reset -q "$BASE"
+          git checkout -- 'AdFactory/studio/*.py' ':!AdFactory/studio/render.py' ':!AdFactory/studio/motion.py'
+          git clean -fdq -- 'AdFactory/studio/*.py'
+          for f in studio_insights.json schedule.json lanes.json DIRECTOR.md ig/BRIEF.md yt/BRIEF.md queue playbook.md ledger.json state.json; do
+            git checkout -- "AdFactory/studio/$f" 2>/dev/null || true
+          done
+
+      - name: Finish (gate, email)
+        if: steps.prep.outputs.review != ''
+        working-directory: AdFactory/studio
+        env:
+          BURSA_GMAIL_APP_PASSWORD: ${{ secrets.BURSA_GMAIL_APP_PASSWORD }}
+          REVIEW: ${{ steps.prep.outputs.review }}
+        run: |
+          for P in $REVIEW; do
+            PLATFORM=$P CLAUDE_JSON=/tmp/claude-$P.json CLAUDE_ERR=/tmp/claude-$P.err python social.py finish review || echo "$P finish failed"
           done
 
       - name: Save
         if: always()
+        env:
+          KEY: ${{ secrets.DEPLOY_KEY }}
         run: |
+          python3 -c "import os; open(os.path.expanduser('~/.ssh/deploy'), 'w').write(os.environ['KEY'].replace(chr(13), '').strip() + chr(10))" && chmod 600 ~/.ssh/deploy
           git diff --name-only | grep -v '^AdFactory/studio/' | xargs -r git checkout --
           for f in AdFactory/studio/ig AdFactory/studio/yt AdFactory/studio/render.py AdFactory/studio/motion.py AdFactory/studio/formats.md; do [ -e "$f" ] && git add "$f"; done
           git commit -q -m "social director: run [skip ci]" || exit 0
