@@ -1,0 +1,107 @@
+# Isaac's emails to the Ad Director, read every hour. Most are done by plain code; a longer one gets one short Claude run
+# (3 a day at most, loop.py counts). Only mail from Isaac's own addresses is read.
+# This log is public: nothing here may print an email, an address or a result.
+name: Ad Mail
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "25 7-22 * * *"   # backup: the Cloudflare worker is the real clock
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ad-mail
+  cancel-in-progress: false
+
+jobs:
+  mail:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the ads folder of the private repo
+        env:
+          KEY: ${{ secrets.DEPLOY_KEY }}
+        run: |
+          mkdir -p ~/.ssh && python3 -c "import os; open(os.path.expanduser('~/.ssh/deploy'), 'w').write(os.environ['KEY'].replace(chr(13), '').strip() + chr(10))" && chmod 600 ~/.ssh/deploy
+          ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/deploy -o IdentitiesOnly=yes"
+          git clone -q --depth 1 --filter=blob:none --sparse -b master git@github.com:BursaSearchp/bursa-project.git .
+          git config core.sshCommand "$GIT_SSH_COMMAND"
+          git config user.name "ad-director"
+          git config user.email "actions@users.noreply.github.com"
+          git sparse-checkout set --no-cone /AdFactory/studio/ '/AdFactory/native/*.py' '/AdFactory/native/*.json'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install -q requests pillow
+
+      - name: Read the emails, do the simple ones
+        id: mail
+        working-directory: AdFactory/studio
+        env:
+          BURSA_GMAIL_APP_PASSWORD: ${{ secrets.BURSA_GMAIL_APP_PASSWORD }}
+        run: python loop.py mail
+
+      - uses: actions/setup-node@v4
+        if: steps.mail.outputs.ask == 'yes'
+        with:
+          node-version: "22"
+
+      - name: One short Claude run for the rest
+        if: steps.mail.outputs.ask == 'yes'
+        timeout-minutes: 8
+        continue-on-error: true
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          rm -f ~/.ssh/deploy                           # no key while Claude runs; Save writes it back
+          npm i -g @anthropic-ai/claude-code@2.1.358 > /dev/null 2>&1
+          # keep the code's own changes safe, then put back anything Claude touched except its answer
+          cp -r AdFactory /tmp/before
+          claude -p "Read AdFactory/studio/MAIL.md and follow it exactly." --model claude-sonnet-5-6 --max-turns 15 \
+            --allowedTools "Read,Write,Glob,Grep" --output-format json > /tmp/claude.json 2> /tmp/claude.err || true
+          cp AdFactory/studio/_live/answer.json /tmp/answer.json 2>/dev/null || true
+          rm -rf AdFactory && cp -r /tmp/before AdFactory
+          cp /tmp/answer.json AdFactory/studio/_live/answer.json 2>/dev/null || true
+
+      - name: Do what the answer asked for
+        if: steps.mail.outputs.ask == 'yes'
+        working-directory: AdFactory/studio
+        run: python loop.py answer
+
+      - name: Save
+        env:
+          KEY: ${{ secrets.DEPLOY_KEY }}
+        run: |
+          python3 -c "import os; open(os.path.expanduser('~/.ssh/deploy'), 'w').write(os.environ['KEY'].replace(chr(13), '').strip() + chr(10))" && chmod 600 ~/.ssh/deploy
+          git add AdFactory/studio > /dev/null 2>&1
+          git commit -q -m "director: email [skip ci]" || exit 0
+          for i in 1 2 3 4 5 6; do
+            git pull -q --rebase origin master > /dev/null 2>&1 && git push -q && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 5))
+          done
+          echo "::error::the email's changes could not be saved"; exit 1
+
+      - name: Reply to Isaac (only after the changes are saved)
+        working-directory: AdFactory/studio
+        env:
+          BURSA_GMAIL_APP_PASSWORD: ${{ secrets.BURSA_GMAIL_APP_PASSWORD }}
+        run: python loop.py send
+
+      - name: Keep an answer Gmail wouldn't take (it goes out next hour)
+        if: failure() && hashFiles('AdFactory/studio/unsent.json') != ''
+        run: |
+          git add AdFactory/studio/unsent.json > /dev/null 2>&1
+          git commit -q -m "director: email to resend [skip ci]" || exit 0
+          for i in 1 2 3 4; do
+            git pull -q --rebase origin master > /dev/null 2>&1 && git push -q && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 5))
+          done
+          exit 1
