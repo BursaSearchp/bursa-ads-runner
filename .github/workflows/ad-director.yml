@@ -1,6 +1,6 @@
 # Ad Director - Claude runs the TikTok account (27 Dec: photo-slide templates; 29 Dec: 3 posts a day, judged on people in the app).
-#   review  every day ~05:05 London: check today's posts, make the next ones (3 a day), pick times; decisions on Wednesday and Sunday
-#   reply   Isaac emailed: short answer run (max 1 a day)
+#   review  every day ~06:35 London: check today's posts, make the next ones (3 a day), pick times; decisions on Wednesday and Sunday
+#   Isaac's emails are answered by ad-mail.yml, every hour
 #   stats   every other firing: no Claude, fresh TikTok numbers into ledger.json (views at 12h/24h/48h)
 #   replay  manual time-travel test: force = replay:YYYY-MM-DD
 # Code + state live in the private repo (AdFactory/studio); this public repo only holds YAML.
@@ -11,7 +11,8 @@ on:
   schedule:
     # backup only: the Cloudflare worker (AdFactory/native/trigger) is the real clock since 4 Dec (GitHub drops firings)
     - cron: "35 19,20,21 * * *" # review window (20:15-23:30 London): 20:35/21:35 in GMT and BST
-    - cron: "5 15,0,5 * * *"    # stats snapshots (+ a reply if Isaac emailed)
+    - cron: "5 15,0 * * *"      # stats snapshots
+    - cron: "45 6 * * *"        # morning review, if the clock missed it
     - cron: "50 * * * *"        # retry check: only goes on when a review hit the Claude limit 4h+ ago (state.json retry_review_at)
   workflow_dispatch:
     inputs:
@@ -155,7 +156,8 @@ jobs:
           git reset -q "$BASE"                          # undoes any git add or commit Claude made (its files stay)
           git diff --name-only | grep -v '^AdFactory/studio/' | xargs -r git checkout --
           git clean -fdq -- . ':!AdFactory/studio'
-          git checkout -- 'AdFactory/studio/*.py' 'AdFactory/studio/*.md' AdFactory/studio/photos_ok.json AdFactory/studio/decisions.json AdFactory/studio/studio_insights.json AdFactory/studio/lanes.json AdFactory/studio/formats.json AdFactory/studio/labels.json
+          git checkout -- 'AdFactory/studio/*.py' 'AdFactory/studio/*.md' AdFactory/studio/photos_ok.json AdFactory/studio/decisions.json AdFactory/studio/studio_insights.json AdFactory/studio/lanes.json AdFactory/studio/formats.json AdFactory/studio/labels.json \
+            AdFactory/studio/{talk,morning,diary,lessons,looks,switches,history,targets}.json
           git clean -fdq -- 'AdFactory/studio/*.py'
 
       - name: Draw the new posts for the second reviewer
@@ -169,7 +171,7 @@ jobs:
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
-          claude -p "Read AdFactory/studio/REVIEWER.md and follow it exactly." --model claude-opus-5-5 --max-turns 40 \
+          claude -p "Read AdFactory/studio/REVIEWER.md and follow it exactly." --model claude-opus-5-6 --max-turns 40 \
             --allowedTools "Read,Write,Glob" --output-format json > /tmp/reviewer.json 2> /tmp/reviewer.err || true
           git checkout -- 'AdFactory/studio/*.py' 'AdFactory/studio/*.md'
 
@@ -189,7 +191,7 @@ jobs:
           MODEL: ${{ steps.prep.outputs.model }}
           BASE: ${{ steps.claude.outputs.base }}
         run: |
-          cp AdFactory/studio/_live/decision.json /tmp/decision.json 2>/dev/null || true
+          for f in decision diary outbox; do cp AdFactory/studio/_live/$f.* /tmp/ 2>/dev/null || true; done
           claude -p "This is a repair run. Read 'A repair run' in AdFactory/studio/DIRECTOR.md and AdFactory/studio/_live/refused.json, and do only that." \
             --model "$MODEL" --max-turns 45 --allowedTools "Bash,Read,Write,Edit,Glob,Grep,WebFetch" --output-format json > /tmp/repair.json 2> /tmp/repair.err || true
           python3 -c "import json; d=json.load(open('/tmp/repair.json')); print('repair turns', d.get('num_turns'), 'error', d.get('is_error'))" || echo "repair produced no result"
@@ -202,9 +204,10 @@ jobs:
           git reset -q "$BASE"
           git diff --name-only | grep -v '^AdFactory/studio/' | xargs -r git checkout --
           git clean -fdq -- . ':!AdFactory/studio'
-          git checkout -- 'AdFactory/studio/*.py' 'AdFactory/studio/*.md' AdFactory/studio/photos_ok.json AdFactory/studio/decisions.json AdFactory/studio/studio_insights.json AdFactory/studio/lanes.json AdFactory/studio/formats.json AdFactory/studio/labels.json
+          git checkout -- 'AdFactory/studio/*.py' 'AdFactory/studio/*.md' AdFactory/studio/photos_ok.json AdFactory/studio/decisions.json AdFactory/studio/studio_insights.json AdFactory/studio/lanes.json AdFactory/studio/formats.json AdFactory/studio/labels.json \
+            AdFactory/studio/{talk,morning,diary,lessons,looks,switches,history,targets}.json
           git clean -fdq -- 'AdFactory/studio/*.py'
-          cp /tmp/decision.json AdFactory/studio/_live/decision.json 2>/dev/null || true
+          cp /tmp/decision.json /tmp/diary.json /tmp/outbox.md AdFactory/studio/_live/ 2>/dev/null || true
 
       - name: Draw the repaired posts
         id: again
@@ -217,7 +220,7 @@ jobs:
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
-          claude -p "Read AdFactory/studio/REVIEWER.md and follow it exactly." --model claude-opus-5-5 --max-turns 40 \
+          claude -p "Read AdFactory/studio/REVIEWER.md and follow it exactly." --model claude-opus-5-6 --max-turns 40 \
             --allowedTools "Read,Write,Glob" --output-format json > /tmp/reviewer2.json 2> /tmp/reviewer2.err || true
           git checkout -- 'AdFactory/studio/*.py' 'AdFactory/studio/*.md'
 
@@ -259,6 +262,15 @@ jobs:
             sleep $((i * 5))
           done
           echo "::error::this run's posts could not be saved"; exit 1
+
+      - name: Diary into Isaac's Google Sheet
+        if: steps.finish.outcome == 'success' && steps.prep.outputs.mode == 'review'
+        continue-on-error: true
+        working-directory: AdFactory/studio
+        env:
+          PAYMENTS_SHEET_URL: ${{ secrets.PAYMENTS_SHEET_URL }}
+          PAYMENTS_SHEET_SECRET: ${{ secrets.PAYMENTS_SHEET_SECRET }}
+        run: python loop.py sheet
 
       - name: Out of Claude limit (red run; retry booked in state.json)
         if: steps.finish.outputs.limited == 'yes'
